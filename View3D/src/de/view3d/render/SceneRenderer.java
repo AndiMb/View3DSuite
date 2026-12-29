@@ -52,6 +52,8 @@ import java.util.stream.IntStream;
  * Reihenfolge: undurchsichtige Flächen, Punkte und Linien, danach durchsichtige
  * Flächen von hinten nach vorn, zuletzt Beschriftungen. Das Bild wird in
  * waagerechte Streifen geteilt, die unabhängig voneinander gezeichnet werden.
+ * Große Bilder entstehen in mehreren Abschnitten nacheinander, damit der
+ * Speicherbedarf der Puffer begrenzt bleibt.
  * <p>
  * Bildschirmkoordinaten: x nach rechts, y nach unten, z zum Betrachter, alle in
  * Bildpunkten. Nicht threadsicher.
@@ -68,8 +70,13 @@ public final class SceneRenderer {
     /** Größte Koordinate, für die die Kantenrechnung sicher in long passt. */
     private static final float LIMIT = 1 << 20;
 
+    /** Größe der Puffer (je 4 Byte für Farbe und Tiefe). */
+    private static final int MAX_BUFFER = 1 << 22;
+
     private int width;
     private int height;
+    /** Oberste Zeile des Abschnitts, den die Puffer gerade enthalten. */
+    private int origin;
     private int[] color = new int[0];
     private float[] depth = new float[0];
     private float unit;
@@ -108,20 +115,24 @@ public final class SceneRenderer {
         width = w * samples;
         height = h * samples;
         unit = (float) (pixelScale * samples);
-        if (color.length != width * height) {
-            color = new int[width * height];
-            depth = new float[width * height];
+        int sectionHeight = Math.min(height, Math.max(1, MAX_BUFFER / width / samples) * samples);
+        if (color.length < width * sectionHeight) {
+            color = new int[width * sectionHeight];
+            depth = new float[width * sectionHeight];
         }
 
         try {
             collect(scene, Transform.scale(samples).multiply(toScreen));
             long[] order = sortTransparent();
-            int bands = Math.min(height, 4 * Runtime.getRuntime().availableProcessors());
-            parallel(bands, band -> drawBand(
-                    (int) ((long) height * band / bands), (int) ((long) height * (band + 1) / bands), order, top, bottom));
-
             BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-            resolve(((DataBufferInt) image.getRaster().getDataBuffer()).getData(), w, h, samples);
+            int[] target = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+            for (origin = 0; origin < height; origin += sectionHeight) {
+                int rows = Math.min(sectionHeight, height - origin);
+                int bands = Math.min(rows, 4 * Runtime.getRuntime().availableProcessors());
+                parallel(bands, band -> drawBand(origin + (int) ((long) rows * band / bands),
+                        origin + (int) ((long) rows * (band + 1) / bands), order, top, bottom));
+                resolve(target, w, rows / samples, samples);
+            }
             drawTexts(image, samples, pixelScale);
             return image;
         } finally {
@@ -243,12 +254,12 @@ public final class SceneRenderer {
     private void drawBand(int y0, int y1, long[] order, Color top, Color bottom) {
         for (int y = y0; y < y1; y++) {
             float f = height == 1 ? 0.0f : y / (height - 1.0f);
-            Arrays.fill(color, y * width, (y + 1) * width, pack(
+            Arrays.fill(color, (y - origin) * width, (y - origin + 1) * width, pack(
                     top.getRed() + f * (bottom.getRed() - top.getRed()),
                     top.getGreen() + f * (bottom.getGreen() - top.getGreen()),
                     top.getBlue() + f * (bottom.getBlue() - top.getBlue())));
         }
-        Arrays.fill(depth, y0 * width, y1 * width, Float.NEGATIVE_INFINITY);
+        Arrays.fill(depth, (y0 - origin) * width, (y1 - origin) * width, Float.NEGATIVE_INFINITY);
 
         for (Quads q : opaque) {
             for (int i = 0; i < q.x.length; i += 4) {
@@ -365,7 +376,7 @@ public final class SceneRenderer {
             double r = r0 + rx * dx + ry * dy;
             double g = g0 + gx * dx + gy * dy;
             double bl = b0 + blx * dx + bly * dy;
-            for (int i = y * width + xs, end = y * width + xe; i <= end; i++) {
+            for (int i = (y - origin) * width + xs, end = i + xe - xs; i <= end; i++) {
                 if (z >= depth[i]) {
                     int p = pack((float) r, (float) g, (float) bl);
                     if (blend) {
@@ -473,7 +484,7 @@ public final class SceneRenderer {
         if (x < 0 || x >= width || y < y0 || y >= y1) {
             return;
         }
-        int i = y * width + x;
+        int i = (y - origin) * width + x;
         if (z >= depth[i]) {
             color[i] = alpha >= 0.999f ? rgb : mix(color[i], rgb, alpha);
             depth[i] = z;
@@ -490,9 +501,11 @@ public final class SceneRenderer {
 
     // ---- Ausgabe ----------------------------------------------------------
 
+    /** Überträgt den aktuellen Abschnitt mit h Bildzeilen in das Ergebnis. */
     private void resolve(int[] target, int w, int h, int samples) {
+        int offset = origin / samples * w;
         if (samples == 1) {
-            System.arraycopy(color, 0, target, 0, target.length);
+            System.arraycopy(color, 0, target, offset, w * h);
             return;
         }
         int n = samples * samples;
@@ -507,7 +520,7 @@ public final class SceneRenderer {
                         b += c & 255;
                     }
                 }
-                target[y * w + x] = r / n << 16 | g / n << 8 | b / n;
+                target[offset + y * w + x] = r / n << 16 | g / n << 8 | b / n;
             }
         });
     }

@@ -45,14 +45,14 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.font.TextAttribute;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.beans.PropertyChangeListener;
 import java.io.File;
 import java.io.IOException;
 import java.io.Writer;
@@ -81,6 +81,8 @@ import org.openide.util.NbBundle;
  * Linke Maustaste dreht, rechte verschiebt, mittlere und das Mausrad zoomen.
  * Alle Methoden sind auf dem Event Dispatch Thread aufzurufen. Gezeichnet wird
  * nur, wenn sich etwas geändert hat; es gibt keinen eigenen Render-Thread.
+ * Beliebig viele Ansichten können gleichzeitig sichtbar sein. Verborgene (z. B.
+ * in nicht gewählten Tabs) belegen keinen Bildspeicher.
  *
  * @author Andreas Hauffe
  */
@@ -100,8 +102,10 @@ public class View3D extends JPanel {
     private static final long SMOOTH_LIMIT_NANOS = 30_000_000L;
     private static final Dimension DEFAULT_SIZE = new Dimension(800, 600);
 
+    /** Gemeinsam für alle Ansichten, damit nur einmal Puffer nötig sind; gezeichnet wird immer auf dem EDT. */
+    private static final SceneRenderer RENDERER = new SceneRenderer();
+
     private final Canvas canvas = new Canvas();
-    private final SceneRenderer renderer = new SceneRenderer();
 
     private final AttributedString[] axisLabels;
     private final boolean wireframeAllowed;
@@ -356,7 +360,7 @@ public class View3D extends JPanel {
                 .multiply(Transform.scale(zoom * pixelScale, -zoom * pixelScale, zoom * pixelScale))
                 .multiply(rotation);
         View3DProperties properties = View3DProperties.getDefault();
-        return renderer.render(createScene(), toScreen,
+        return RENDERER.render(createScene(), toScreen,
                 Math.max(1, (int) Math.ceil(size.width * pixelScale)), Math.max(1, (int) Math.ceil(size.height * pixelScale)),
                 samples, pixelScale, properties.getColor1(), properties.getColor2());
     }
@@ -422,22 +426,26 @@ public class View3D extends JPanel {
         private static final double DEGREES_PER_PIXEL = 0.3;
 
         private BufferedImage image;
+        /** Größe der Zeichenfläche, für die das Bild gilt. */
+        private Dimension imageSize;
         private double imageScale;
         private boolean draft = false;
         private long smoothNanos = 0L;
         /** Zeichnet nach dem Ende einer Bewegung mit Kantenglättung nach. */
         private final Timer refine = new Timer(150, e -> changed());
+        /** Hintergrundfarben gelten für alle Ansichten. */
+        private final PropertyChangeListener settings = e -> {
+            if (!View3DProperties.PROP_NETQUALITY.equals(e.getPropertyName())) {
+                changed();
+            }
+        };
 
         Canvas() {
             setOpaque(true);
             refine.setRepeats(false);
-            addComponentListener(new ComponentAdapter() {
-                @Override
-                public void componentResized(ComponentEvent e) {
-                    if (fitted) {
-                        fit(viewSize());
-                    }
-                    changed();
+            addHierarchyListener(e -> {
+                if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {
+                    showingChanged();
                 }
             });
             MouseAdapter mouse = new MouseAdapter() {
@@ -482,6 +490,15 @@ public class View3D extends JPanel {
             addMouseWheelListener(mouse);
         }
 
+        private void showingChanged() {
+            View3DProperties.getDefault().removePropertyChangeListener(settings);
+            refine.stop();
+            if (isShowing()) {
+                View3DProperties.getDefault().addPropertyChangeListener(settings);
+            }
+            changed();
+        }
+
         Dimension viewSize() {
             return getWidth() > 0 && getHeight() > 0 ? getSize() : DEFAULT_SIZE;
         }
@@ -507,9 +524,13 @@ public class View3D extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             AffineTransform device = g2.getTransform();
             double scale = Math.max(1.0, device.getScaleX());
-            if (image == null || imageScale != scale) {
+            if (image == null || imageScale != scale || !getSize().equals(imageSize)) {
+                imageSize = getSize();
+                if (fitted) {
+                    fit(imageSize);
+                }
                 long start = System.nanoTime();
-                image = renderImage(getSize(), scale, draft ? 1 : 2);
+                image = renderImage(imageSize, scale, draft ? 1 : 2);
                 imageScale = scale;
                 if (!draft) {
                     smoothNanos = System.nanoTime() - start;

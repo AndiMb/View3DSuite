@@ -175,4 +175,22 @@ public class SceneRendererTest {
         assertEquals(0.0, n.dot(t.apply(a)), 1e-9);
         assertEquals(0.0, n.dot(t.apply(b)), 1e-9);
     }
+
+    /** Große Bilder entstehen in Abschnitten; an den Übergängen darf nichts zu sehen sein. */
+    @Test
+    public void largeImagesHaveNoSeams() {
+        int w = 1500, h = 3000, part = 100;
+        Mesh a = new Mesh(new Vector3[]{new Vector3(13.3, 7.1, 0), new Vector3(1480.2, 90.7, 300), new Vector3(1400.9, 2950.4, -200), new Vector3(70.6, 2801.8, 50)});
+        a.setColor(ColorRGBA.RED.withAlpha(0.6f));
+        Node scene = new Node();
+        scene.attachChild(a);
+        scene.attachChild(a.asWireframe());
+        scene.attachChild(new Line(List.of(new Vector3(0, 0, 0), new Vector3(w, h, 10)), ColorRGBA.BLUE, 3.0f));
+        SceneRenderer renderer = new SceneRenderer();
+        BufferedImage whole = renderer.render(scene, Transform.IDENTITY, w, h, 2, 1.0, Color.WHITE, Color.WHITE);
+        for (int y = 0; y < h; y += part) {
+            BufferedImage piece = renderer.render(scene, Transform.translation(0, -y, 0), w, part, 2, 1.0, Color.WHITE, Color.WHITE);
+            org.junit.Assert.assertArrayEquals("ab Zeile " + y, piece.getRGB(0, 0, w, part, null, 0, w), whole.getRGB(0, y, w, part, null, 0, w));
+        }
+    }
 }
