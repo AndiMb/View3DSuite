@@ -1,7 +1,6 @@
 Manifest-Version: 1.0
 AutoUpdate-Show-In-Client: true
 OpenIDE-Module: de.view3d/1
-OpenIDE-Module-Layer: de/view3d/layer.xml
 OpenIDE-Module-Localizing-Bundle: de/view3d/Bundle.properties
 OpenIDE-Module-Specification-Version: 2.0
 
