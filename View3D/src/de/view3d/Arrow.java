@@ -25,110 +25,59 @@
  */
 package de.view3d;
 
-import com.ardor3d.ArrowPrimitive;
-import com.ardor3d.DoubleArrowPrimitive;
-import com.ardor3d.math.ColorRGBA;
-import com.ardor3d.math.Matrix3;
-import com.ardor3d.math.Transform;
-import com.ardor3d.math.Vector3;
-import com.ardor3d.renderer.queue.RenderBucketType;
-import com.ardor3d.renderer.state.BlendState;
-import com.ardor3d.renderer.state.MaterialState;
-import com.ardor3d.scenegraph.Node;
-import com.ardor3d.scenegraph.hint.TransparencyType;
+import de.view3d.scene.ColorRGBA;
+import de.view3d.scene.Node;
+import de.view3d.scene.Solid;
+import de.view3d.scene.Transform;
+import de.view3d.scene.Vector3;
 
 /**
+ * Pfeil mit einer oder zwei Spitzen.
  *
  * @author Andreas Hauffe
  */
 public class Arrow extends Node {
-    
-    private final static float EPS = 0.0000001f;
-    
-    private final static float coneLength = 0.03f;
-    private final static float coneRadius = 0.012f;
-    
-    private final static float zylinderLength = 0.045f;
-    private final static float zylinderRadius = 0.0065f;
-    
-    public Arrow(ArrowData data){
-        this(data, new ColorRGBA(1.0f, 0.0f, 0.0f, 1.0f));
+
+    private static final double EPS = 1.0e-7;
+
+    private static final float CONE_LENGTH = 0.03f;
+    private static final float CONE_RADIUS = 0.012f;
+
+    private static final float CYLINDER_LENGTH = 0.045f;
+    private static final float CYLINDER_RADIUS = 0.0065f;
+
+    public Arrow(ArrowData data) {
+        this(data, ColorRGBA.RED);
     }
 
     @SuppressWarnings("this-escape")
     public Arrow(ArrowData data, ColorRGBA color) {
-        float size = data.getSize();
-        int numberOfCones = data.getNumberOfCones();
-        
-        ColorRGBA c = new ColorRGBA(color);
-        c.setAlpha(0.8f);
-        
-        Transform arrowTrans = new Transform();
-        
-        Vector3 yDir = data.getDirectionAsVector3();
-        yDir.normalizeLocal();
-        Vector3 temp = new Vector3(0.0f, 0.0f, 1.0f);
-        if (1.0f - Math.abs(temp.dot(yDir)) < EPS){
-            temp = new Vector3(1.0f, 0.0f, 0.0f);
-        }
-        Vector3 xDir = new Vector3();
-        yDir.cross(temp, xDir);
-        xDir.normalizeLocal();
-        Vector3 zDir = new Vector3();
-        xDir.cross(yDir, zDir);
-        
-        Matrix3 transMat = new Matrix3();
-        transMat.setColumn(0, xDir);
-        transMat.setColumn(1, yDir);
-        transMat.setColumn(2, zDir);
-        
-        arrowTrans.setRotation(transMat);
-        arrowTrans.setTranslation(data.getPositionAsVector3());
-        
-        Node child;
-        if (numberOfCones == 1){
-            ArrowPrimitive arrow = new ArrowPrimitive("Arrow", size*coneRadius, size*coneLength, size*zylinderRadius, size*zylinderLength);
-            arrow.setSolidColor(c);
-            child = arrow;
-        }else{
-            DoubleArrowPrimitive arrow = new DoubleArrowPrimitive("DoubleArrow", size*coneRadius, size*coneLength, size*zylinderRadius, size*zylinderLength);
-            arrow.setSolidColor(c);
-            child = arrow;
-        }
-        
-        // Add a material state
-        final MaterialState ms = new MaterialState();
-        // Pull diffuse color for front from mesh color
-        ms.setColorMaterial(MaterialState.ColorMaterial.Diffuse);
-        ms.setColorMaterialFace(MaterialState.MaterialFace.Front);
-        // Set shininess for front and back
-        ms.setShininess(MaterialState.MaterialFace.Front, 100);
-        child.setRenderState(ms);
+        double size = data.getSize();
+        int cones = data.getNumberOfCones() == 1 ? 1 : 2;
 
-        BlendState blend = new BlendState();
-        blend.setBlendEnabled(true);
-        child.setRenderState(blend);
+        // Der Pfeil zeigt in Richtung der lokalen y-Achse
+        Vector3 yDir = data.getDirectionAsVector3().normalize();
+        Vector3 other = 1.0 - Math.abs(yDir.z()) < EPS ? new Vector3(1.0, 0.0, 0.0) : new Vector3(0.0, 0.0, 1.0);
+        Vector3 xDir = yDir.cross(other).normalize();
+        setTransform(Transform.axes(xDir, yDir, xDir.cross(yDir), data.getPositionAsVector3()));
 
-        child.getSceneHints().setRenderBucketType(RenderBucketType.Transparent);
-        child.getSceneHints().setTransparencyType(TransparencyType.TwoPass);
-        
-        
-        if (data.getPos_ref() == ArrowData.POSREF_TAIL){
-            Transform cylTrans = new Transform();
-            cylTrans.setTranslation(new Vector3(0.0f, size*(zylinderLength + coneLength * (numberOfCones == 1 ? 1 : 2)) , 0.0f));
-            
-            Node cylTG = new Node();
-            cylTG.setTransform(cylTrans);
-            cylTG.attachChild(child);
-            
-            child = cylTG;
+        double length = size * (CYLINDER_LENGTH + cones * CONE_LENGTH);
+        double tip = data.getPos_ref() == ArrowData.POSREF_TAIL ? length : 0.0;
+        double end = tip - length;
+        double shaft = end + size * CYLINDER_LENGTH;
+        double r = size * CYLINDER_RADIUS;
+        Solid solid = new Solid(16)
+                .frustum(end, 0.0, end, r)
+                .frustum(end, r, shaft, r);
+        for (int i = 0; i < cones; i++) {
+            double base = shaft + i * size * CONE_LENGTH;
+            solid.frustum(base, 0.0, base, size * CONE_RADIUS)
+                    .frustum(base, size * CONE_RADIUS, base + size * CONE_LENGTH, 0.0);
         }
-        
-        setTransform(arrowTrans);
-        attachChild(child);
+        attachChild(solid.build(color.withAlpha(0.8f)));
     }
-    
-    public static float getLength(){
-        return coneLength + zylinderLength;
+
+    public static float getLength() {
+        return CONE_LENGTH + CYLINDER_LENGTH;
     }
 }

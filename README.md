@@ -1,3 +1,9 @@
 # View3DSuite
 
-This [Netbeans Platform](https://netbeans.apache.org/) Module-Suite is used to encapsulate the 3D-View based on [JOGL](https://jogamp.org/) and [JogAmp's Ardor3D Continuation](http://gouessej.wordpress.com/2014/11/22/ardor3d-est-mort-vive-jogamps-ardor3d-continuation-ardor3d-is-dead-long-life-to-jogamps-ardor3d-continuation/) from [eLamX²](https://github.com/AndiMb/eLamX2).
+This [Netbeans Platform](https://netbeans.apache.org/) module suite contains the 3D view of [eLamX²](https://github.com/AndiMb/eLamX2).
+
+The view is drawn by a small software renderer written in plain Java (`de.view3d.render`). It needs neither OpenGL nor native libraries and therefore works on every platform, in virtual machines and via remote desktop.
+
+* `de.view3d` – the Swing component `View3D`, arrows and settings
+* `de.view3d.scene` – elements of a scene: `Mesh` (quads), `Line`, `Point`, `Label`, `Node`
+* `de.view3d.render` – the renderer (not public)
