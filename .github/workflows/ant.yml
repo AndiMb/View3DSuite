@@ -1,34 +1,57 @@
-# This workflow will build a Java project with Ant
-# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-ant
-
+# Builds the suite and runs its tests with the same JDK and NetBeans Platform as eLamX2
 name: Java CI
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [master]
   pull_request:
-    branches: [ "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Change both together (checksum from netbeans-<version>-bin.zip.sha512)
+  NETBEANS_VERSION: '32'
+  NETBEANS_SHA512: f4a7e6587492e5f88776e16a0d1c702fd82a83bfdc176d621e7764fb93318c22999371e00f06576053cad2a8aa28c85db4ef4ed125b4568948c9f1cd8f3f0c24
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v3
-    - name: Set up JDK 21
-      uses: actions/setup-java@v3
-      with:
-        java-version: '21'
-        distribution: 'temurin'
-    - uses: cjmach/setup-netbeans-action@v2.1
-      name: Setup NetBeans distribution
-      with:
-        version: '27'
-    - name: Build with Ant
-#      run: ant -noinput -buildfile build.xml build
-      run: >-
-        ant -noinput -buildfile build.xml
-        -Dnbplatform.default.netbeans.dest.dir=${{ github.workspace }}/netbeans
-        -Dnbplatform.default.harness.dir=${{ github.workspace }}/netbeans/harness
-        build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          check-latest: true
+
+      - name: NetBeans from the cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: netbeans.zip
+          key: netbeans-zip-${{ env.NETBEANS_VERSION }}
+
+      - name: Download, verify and unpack NetBeans
+        run: |
+          if [ ! -f netbeans.zip ]; then
+            curl -fsSL --retry 5 --retry-all-errors -o netbeans.zip \
+              "https://archive.apache.org/dist/netbeans/netbeans/$NETBEANS_VERSION/netbeans-$NETBEANS_VERSION-bin.zip"
+          fi
+          echo "$NETBEANS_SHA512  netbeans.zip" | sha512sum -c -
+          # Only the platform and the build harness are needed, not the whole IDE
+          unzip -q netbeans.zip 'netbeans/platform/*' 'netbeans/harness/*'
+          NB="$PWD/netbeans"
+          echo "ANT_ARGS=-noinput -Dnbplatform.default.netbeans.dest.dir=$NB -Dnbplatform.default.harness.dir=$NB/harness" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: ant $ANT_ARGS build
+
+      # Without the property Ant reports success even if tests fail
+      - name: Test
+        run: ant $ANT_ARGS -Dcontinue.after.failing.tests=false test
