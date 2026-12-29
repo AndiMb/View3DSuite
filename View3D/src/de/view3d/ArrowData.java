@@ -25,7 +25,7 @@
  */
 package de.view3d;
 
-import com.ardor3d.math.Vector3;
+import de.view3d.scene.Vector3;
 
 /**
  *
